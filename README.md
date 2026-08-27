@@ -4,6 +4,9 @@ A small Godot editor companion addon that lets you connect the local **Godot AI 
 
 > Unofficial community addon. Not affiliated with or endorsed by OpenAI or the Godot AI project.
 
+IN SHORT: This allows you to use your ChatGPT WEB USAGE, not CODEX USAGE, by just prompting the Godot Editor via our WEB GPT account, like a normal chat on our phone/desktop.
+This allows you to save LOTS of usage/tokens on simple tasks, but anything complex/agentic related still should be done inside Codex.
+
 ## What it adds
 
 A **ChatGPT Web** dock inside Godot with:
