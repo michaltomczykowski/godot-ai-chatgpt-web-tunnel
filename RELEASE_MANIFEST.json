@@ -1,13 +1,13 @@
 {
-  "release": "v0.1.0",
-  "source": "live tested Godot editor addon",
+  "release": "v0.2.0",
+  "source": "v0.1.0 live-tested addon base with v0.2.0 diagnostics update",
   "tested_with": {
     "godot": "4.7",
     "godot_ai": "3.2.0",
     "platform": "Windows x64"
   },
   "release_asset": {
-    "path": "dist/chatgpt-web-tunnel-addon-v0.1.0.zip",
-    "sha256": "5dfd89e4cdcdb25605bee7f01da9e2d456db1e37cabe37f9ba00944eeed22a27"
+    "path": "dist/chatgpt-web-tunnel-addon-v0.2.0.zip",
+    "sha256": "cd4f63be1702ae38d7a1fadb78a3d50d025451f914e55dda769716ac1c09d887"
   }
 }

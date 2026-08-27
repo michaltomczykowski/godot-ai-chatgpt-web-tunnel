@@ -26,3 +26,17 @@ When the user explicitly clicks **Install / Update**, the addon:
 The addon points the tunnel at Godot AI's HTTP MCP endpoint. It does not expose Godot AI's internal WebSocket port 9500.
 
 The tunnel-client health/admin listener is configured on `127.0.0.1`.
+
+## Diagnostic reports
+
+Diagnostics perform read-only local checks and loopback HTTP probes. They do not adopt, stop, or kill tunnel-client processes that were not launched by the current addon session.
+
+Before a report is displayed or copied, the addon redacts:
+
+- the runtime key currently held in memory,
+- values matching common OpenAI API-key patterns,
+- bearer authorization values,
+- tunnel IDs,
+- the current user-home path.
+
+Sanitization is defense in depth, not a guarantee against every possible sensitive log format. Review diagnostic reports before sharing them.

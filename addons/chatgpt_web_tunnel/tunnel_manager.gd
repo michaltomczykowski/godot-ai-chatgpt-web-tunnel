@@ -4,6 +4,8 @@ extends Node
 signal state_changed
 signal message_changed(message: String)
 signal install_finished(ok: bool, message: String)
+signal diagnostics_state_changed(running: bool)
+signal diagnostics_finished(report: String)
 
 const ClientConfigurator := preload("res://addons/godot_ai/client_configurator.gd")
 const RELEASES_API := "https://api.github.com/repos/openai/tunnel-client/releases/latest"
@@ -19,6 +21,8 @@ const LOG_PATH := INSTALL_DIR + "/tunnel-client.log"
 const META_SECTION := "chatgpt_web_tunnel"
 const META_TUNNEL_ID := "tunnel_id"
 const META_AUTOSTART := "auto_start"
+const DIAGNOSTIC_TIMEOUT := 3.0
+const DIAGNOSTIC_LOG_LINES := 20
 
 var _pid := -1
 var _runtime_key := ""
@@ -29,12 +33,19 @@ var _release_request: HTTPRequest
 var _asset_request: HTTPRequest
 var _checksum_request: HTTPRequest
 var _health_request: HTTPRequest
+var _diagnostic_mcp_request: HTTPRequest
+var _diagnostic_health_request: HTTPRequest
+var _diagnostic_ready_request: HTTPRequest
 var _health_timer: Timer
 var _asset_name := ""
 var _asset_url := ""
 var _checksum_url := ""
 var _tag := ""
 var _zip_bytes := PackedByteArray()
+var _diagnostics_running := false
+var _diagnostic_pending := 0
+var _diagnostic_base_lines: PackedStringArray = []
+var _diagnostic_results := {}
 
 func _ready() -> void:
 	_ensure_dirs()
@@ -43,6 +54,9 @@ func _ready() -> void:
 	_checksum_request = _make_request(_on_checksum_response)
 	_health_request = _make_request(_on_health_response)
 	_health_request.timeout = 2.0
+	_diagnostic_mcp_request = _make_diagnostic_request("Godot AI MCP")
+	_diagnostic_health_request = _make_diagnostic_request("Tunnel health")
+	_diagnostic_ready_request = _make_diagnostic_request("Tunnel readiness")
 	_health_timer = Timer.new()
 	_health_timer.wait_time = 2.0
 	_health_timer.timeout.connect(_poll_health)
@@ -59,6 +73,212 @@ func _make_request(callback: Callable) -> HTTPRequest:
 	request.request_completed.connect(callback)
 	add_child(request)
 	return request
+
+func _make_diagnostic_request(label: String) -> HTTPRequest:
+	var request := HTTPRequest.new()
+	request.timeout = DIAGNOSTIC_TIMEOUT
+	request.request_completed.connect(_on_diagnostic_response.bind(label))
+	add_child(request)
+	return request
+
+func diagnostics_running() -> bool:
+	return _diagnostics_running
+
+func run_diagnostics() -> void:
+	if _diagnostics_running:
+		return
+	_diagnostics_running = true
+	_diagnostic_pending = 0
+	_diagnostic_results.clear()
+	_diagnostic_base_lines = PackedStringArray([
+		"ChatGPT Web Tunnel diagnostics",
+		"Generated: %s" % Time.get_datetime_string_from_system(),
+		"Platform: %s %s" % [OS.get_name(), Engine.get_architecture_name()],
+		"Addon version: 0.2.0",
+		"",
+		"Installation",
+		"- Executable: %s" % ProjectSettings.globalize_path(binary_path()),
+		"- Installed: %s" % _yes_no(binary_installed()),
+		"- Client version: %s" % _client_version_summary(),
+		"",
+		"Processes",
+		"- Managed PID: %s" % (str(_pid) if _pid > 0 else "none"),
+		"- Managed PID alive: %s" % _yes_no(is_running()),
+		"- PID file: %s" % _pid_file_summary(),
+		"- External tunnel-client PIDs: %s" % _external_pid_summary(),
+		"- External processes are never stopped or adopted automatically.",
+		"",
+		"Endpoints",
+		"- Godot AI MCP: %s" % mcp_url(),
+		"- Health URL file: %s" % _health_file_summary(),
+	])
+	diagnostics_state_changed.emit(true)
+	_queue_diagnostic_request(_diagnostic_mcp_request, mcp_url(), "Godot AI MCP")
+	var health_url := health_base_url()
+	if health_url.is_empty():
+		_diagnostic_results["Tunnel health"] = "not checked (health URL unavailable)"
+		_diagnostic_results["Tunnel readiness"] = "not checked (health URL unavailable)"
+	else:
+		_queue_diagnostic_request(_diagnostic_health_request, health_url + "/healthz", "Tunnel health")
+		_queue_diagnostic_request(_diagnostic_ready_request, health_url + "/readyz", "Tunnel readiness")
+	if _diagnostic_pending == 0:
+		_finish_diagnostics()
+
+func _queue_diagnostic_request(request: HTTPRequest, url: String, label: String) -> void:
+	if url.is_empty():
+		_diagnostic_results[label] = "not checked (URL unavailable)"
+		return
+	var err := request.request(url)
+	if err != OK:
+		_diagnostic_results[label] = "request failed to start (%s)" % error_string(err)
+		return
+	_diagnostic_pending += 1
+
+func _on_diagnostic_response(
+	result: int,
+	code: int,
+	_headers: PackedStringArray,
+	_body: PackedByteArray,
+	label: String,
+) -> void:
+	var summary := "unreachable"
+	if result == HTTPRequest.RESULT_SUCCESS and code > 0:
+		if label == "Godot AI MCP":
+			summary = "reachable (HTTP %d)" % code
+		elif code >= 200 and code < 300:
+			summary = "OK (HTTP %d)" % code
+		else:
+			summary = "responded (HTTP %d)" % code
+	_diagnostic_results[label] = summary
+	_diagnostic_pending = maxi(0, _diagnostic_pending - 1)
+	if _diagnostic_pending == 0:
+		_finish_diagnostics()
+
+func _finish_diagnostics() -> void:
+	var lines := _diagnostic_base_lines.duplicate()
+	for label in ["Godot AI MCP", "Tunnel health", "Tunnel readiness"]:
+		lines.append("- %s: %s" % [label, String(_diagnostic_results.get(label, "not checked"))])
+	lines.append("")
+	lines.append("Files")
+	lines.append("- PID path: %s" % ProjectSettings.globalize_path(PID_PATH))
+	lines.append("- Health URL path: %s" % ProjectSettings.globalize_path(HEALTH_URL_PATH))
+	lines.append("- Log path: %s" % ProjectSettings.globalize_path(LOG_PATH))
+	lines.append("")
+	lines.append("Recent sanitized log lines")
+	lines.append_array(_recent_sanitized_log_lines())
+	lines.append("")
+	lines.append("Secrets, API keys, tunnel IDs, and authorization values are redacted.")
+	var report := _sanitize_text("\n".join(lines))
+	_diagnostics_running = false
+	diagnostics_state_changed.emit(false)
+	diagnostics_finished.emit(report)
+
+func _yes_no(value: bool) -> String:
+	return "yes" if value else "no"
+
+func _client_version_summary() -> String:
+	if not binary_installed():
+		return "unavailable"
+	var output: Array = []
+	var exit_code := OS.execute(
+		ProjectSettings.globalize_path(binary_path()),
+		PackedStringArray(["--version"]),
+		output,
+		true,
+		false,
+	)
+	if exit_code != 0 or output.is_empty():
+		return "could not determine"
+	return _sanitize_text(String(output[0]).strip_edges()).replace("\n", " ")
+
+func _pid_file_summary() -> String:
+	if not FileAccess.file_exists(PID_PATH):
+		return "missing"
+	var value := FileAccess.get_file_as_string(PID_PATH).strip_edges()
+	return value if value.is_valid_int() else "invalid"
+
+func _health_file_summary() -> String:
+	if not FileAccess.file_exists(HEALTH_URL_PATH):
+		return "missing"
+	return health_base_url() if not health_base_url().is_empty() else "invalid"
+
+func _external_pid_summary() -> String:
+	var external: PackedStringArray = []
+	for pid in _running_tunnel_pids():
+		if pid != _pid:
+			external.append(str(pid))
+	return ", ".join(external) if not external.is_empty() else "none detected"
+
+func _running_tunnel_pids() -> Array[int]:
+	var pids: Array[int] = []
+	if OS.get_name() != "Windows":
+		return pids
+	var output: Array = []
+	var command := (
+		"Get-Process -Name tunnel-client -ErrorAction SilentlyContinue | "
+		+ "ForEach-Object { Write-Output $_.Id }"
+	)
+	var exit_code := OS.execute(
+		"powershell.exe",
+		PackedStringArray(["-NoProfile", "-NonInteractive", "-Command", command]),
+		output,
+		true,
+		false,
+	)
+	if exit_code != 0 or output.is_empty():
+		return pids
+	for raw_line in String(output[0]).split("\n"):
+		var value := String(raw_line).strip_edges()
+		if value.is_valid_int():
+			pids.append(int(value))
+	return pids
+
+func _recent_sanitized_log_lines() -> PackedStringArray:
+	if not FileAccess.file_exists(LOG_PATH):
+		return PackedStringArray(["- Log file not found."])
+	var file := FileAccess.open(LOG_PATH, FileAccess.READ)
+	if file == null:
+		return PackedStringArray(["- Log file could not be read."])
+	var tail := PackedStringArray()
+	while not file.eof_reached():
+		var raw_line := file.get_line()
+		if not raw_line.strip_edges().is_empty():
+			tail.append(raw_line)
+			if tail.size() > DIAGNOSTIC_LOG_LINES:
+				tail.remove_at(0)
+	file.close()
+	var result := PackedStringArray()
+	for raw_line in tail:
+		var line := _sanitize_text(String(raw_line).strip_edges())
+		if not line.is_empty():
+			result.append("  " + line)
+	if result.is_empty():
+		result.append("- Log file is empty.")
+	return result
+
+func _sanitize_text(value: String) -> String:
+	var sanitized := value
+	if OS.has_environment("USERPROFILE"):
+		var user_home := OS.get_environment("USERPROFILE").strip_edges()
+		if not user_home.is_empty():
+			sanitized = sanitized.replace(user_home, "<user-home>")
+	if OS.has_environment("HOME"):
+		var unix_home := OS.get_environment("HOME").strip_edges()
+		if not unix_home.is_empty():
+			sanitized = sanitized.replace(unix_home, "<user-home>")
+	if not _runtime_key.is_empty():
+		sanitized = sanitized.replace(_runtime_key, "<redacted-api-key>")
+	var patterns := {
+		"(?i)sk-[a-z0-9_-]+": "<redacted-api-key>",
+		"(?i)tunnel_[a-z0-9_-]+": "<redacted-tunnel-id>",
+		"(?i)(authorization:\\s*bearer\\s+)[^\\s]+": "$1<redacted>",
+		"(?i)(api[-_. ]?key[=: ]+)[^\\s,;]+": "$1<redacted>",
+	}
+	for pattern in patterns:
+		var regex := RegEx.new()
+		if regex.compile(pattern) == OK:
+			sanitized = regex.sub(sanitized, patterns[pattern], true)
+	return sanitized
 
 func mcp_url() -> String:
 	return ClientConfigurator.http_url()

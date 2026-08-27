@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0
+
+- Added read-only diagnostics in the Godot dock.
+- Added tunnel-client version, managed PID, PID-file, and health-file checks.
+- Added detection of external tunnel-client processes without adopting or stopping them.
+- Added Godot AI MCP, `/healthz`, and `/readyz` probes.
+- Added recent sanitized log output and a copy-to-clipboard report action.
+- Redacts runtime keys, bearer values, tunnel IDs, and local user-home paths from reports.
+- Made the expanded dock vertically scrollable.
+- Updated release automation to publish the prebuilt, manifest-verified addon archive.
+
 ## 0.1.0
 
 Initial release candidate.

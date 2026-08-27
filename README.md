@@ -15,6 +15,9 @@ A **ChatGPT Web** dock inside Godot with:
 - runtime API key field (not persisted)
 - Start / Stop controls
 - readiness indicator
+- read-only diagnostics for installation, processes, endpoints, and logs
+- detection of external `tunnel-client` processes without controlling them
+- copyable sanitized diagnostic reports
 - tunnel Admin UI shortcut
 - OpenAI Platform Tunnels shortcut
 - ChatGPT Setup shortcut
@@ -49,7 +52,7 @@ Godot Editor
 
 ## Requirements
 
-This v0.1.0 candidate was tested with:
+This v0.2.0 release was built for:
 
 - Windows x64
 - Godot 4.7
@@ -80,6 +83,20 @@ Automatic `tunnel-client` installation in this release is Windows x64 only.
 
 In ChatGPT web chat, type `@` and choose the plugin/app name you created.
 
+## Diagnostics
+
+Click **Run diagnostics** in the dock to inspect:
+
+- the installed tunnel-client path and reported version
+- the process managed by the current editor session
+- other running `tunnel-client` process IDs, reported as external
+- the PID and health URL files
+- Godot AI MCP reachability
+- tunnel `/healthz` and `/readyz` responses
+- the most recent tunnel log lines
+
+Diagnostics are read-only. The addon does not adopt, stop, or kill external processes. **Copy sanitized report** redacts runtime keys, bearer credentials, tunnel IDs, and the local user-home path before placing the report on the clipboard.
+
 ## Security
 
 - Runtime API keys typed into the dock are held in memory and are not written to project files or EditorSettings by this addon.
@@ -89,6 +106,7 @@ In ChatGPT web chat, type `@` and choose the plugin/app name you created.
 - Godot AI's internal port `9500` stays local.
 - The downloaded Windows archive is verified with the official `SHA256SUMS.txt` before extraction.
 - No OpenAI executable is bundled in this repository.
+- Diagnostic reports redact known credential formats, tunnel IDs, and the local user-home path. Review any report before sharing it.
 
 ## Files installed
 
@@ -107,4 +125,3 @@ The downloaded OpenAI tunnel client is stored under Godot's `user://godot_ai/cha
 MIT. See [LICENSE](LICENSE).
 
 OpenAI, ChatGPT, Godot, and Godot AI names and marks belong to their respective owners.
-

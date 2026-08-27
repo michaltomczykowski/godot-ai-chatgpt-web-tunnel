@@ -12,6 +12,9 @@ var _start_btn: Button
 var _admin_btn: Button
 var _auto_start: CheckBox
 var _message: Label
+var _diagnostics_btn: Button
+var _copy_diagnostics_btn: Button
+var _diagnostics_output: TextEdit
 
 func _ready() -> void:
 	name = "ChatGPT Web"
@@ -23,6 +26,8 @@ func _ready() -> void:
 	_manager.state_changed.connect(_refresh)
 	_manager.message_changed.connect(func(_text: String): _refresh())
 	_manager.install_finished.connect(func(_ok: bool, _text: String): _refresh())
+	_manager.diagnostics_state_changed.connect(_on_diagnostics_state_changed)
+	_manager.diagnostics_finished.connect(_on_diagnostics_finished)
 	_tunnel_id.text = _manager.load_tunnel_id()
 	_auto_start.button_pressed = _manager.load_auto_start()
 	_refresh()
@@ -118,6 +123,38 @@ func _build_ui() -> void:
 
 	add_child(HSeparator.new())
 
+	var diagnostics_title := Label.new()
+	diagnostics_title.text = "Diagnostics"
+	diagnostics_title.add_theme_font_size_override("font_size", 16)
+	add_child(diagnostics_title)
+
+	var diagnostics_note := Label.new()
+	diagnostics_note.text = "Read-only checks for the client, processes, endpoints, and sanitized logs. External processes are never stopped."
+	diagnostics_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	add_child(diagnostics_note)
+
+	var diagnostics_actions := HFlowContainer.new()
+	diagnostics_actions.add_theme_constant_override("h_separation", 6)
+	_diagnostics_btn = Button.new()
+	_diagnostics_btn.text = "Run diagnostics"
+	_diagnostics_btn.pressed.connect(func(): _manager.run_diagnostics())
+	diagnostics_actions.add_child(_diagnostics_btn)
+	_copy_diagnostics_btn = Button.new()
+	_copy_diagnostics_btn.text = "Copy sanitized report"
+	_copy_diagnostics_btn.disabled = true
+	_copy_diagnostics_btn.pressed.connect(_copy_diagnostics_report)
+	diagnostics_actions.add_child(_copy_diagnostics_btn)
+	add_child(diagnostics_actions)
+
+	_diagnostics_output = TextEdit.new()
+	_diagnostics_output.editable = false
+	_diagnostics_output.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	_diagnostics_output.custom_minimum_size.y = 180
+	_diagnostics_output.placeholder_text = "Run diagnostics to inspect the local tunnel setup."
+	add_child(_diagnostics_output)
+
+	add_child(HSeparator.new())
+
 	var how_to_title := Label.new()
 	how_to_title.text = "How to use"
 	how_to_title.add_theme_font_size_override("font_size", 16)
@@ -150,6 +187,27 @@ func _on_start_stop() -> void:
 	else:
 		_manager.start_tunnel(_tunnel_id.text, _runtime_key.text)
 	_refresh()
+
+func _on_diagnostics_state_changed(running: bool) -> void:
+	_diagnostics_btn.disabled = running
+	_diagnostics_btn.text = "Checking..." if running else "Run diagnostics"
+	if running:
+		_diagnostics_output.text = "Running read-only diagnostics..."
+		_copy_diagnostics_btn.disabled = true
+
+func _on_diagnostics_finished(report: String) -> void:
+	_diagnostics_output.text = report
+	_copy_diagnostics_btn.disabled = report.is_empty()
+
+func _copy_diagnostics_report() -> void:
+	if _diagnostics_output.text.is_empty():
+		return
+	DisplayServer.clipboard_set(_diagnostics_output.text)
+	_copy_diagnostics_btn.text = "Copied"
+	get_tree().create_timer(1.5).timeout.connect(func():
+		if is_instance_valid(_copy_diagnostics_btn):
+			_copy_diagnostics_btn.text = "Copy sanitized report"
+	)
 
 func _refresh() -> void:
 	if _manager == null:
