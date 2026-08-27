@@ -1,0 +1,12 @@
+# Godot generated state
+.godot/
+.import/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local release work
+*.tmp

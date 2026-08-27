@@ -109,4 +109,3 @@ The downloaded OpenAI tunnel client is stored under Godot's `user://godot_ai/cha
 MIT. See [LICENSE](LICENSE).
 
 OpenAI, ChatGPT, Godot, and Godot AI names and marks belong to their respective owners.
-
