@@ -36,7 +36,7 @@ ChatGPT Web
     v
 OpenAI tunnel-client
     |
-    | HTTP MCP
+    | HTTP MCP + Authorization: Bearer <Godot AI capability>
     v
 127.0.0.1:8000/mcp
     |
@@ -53,14 +53,22 @@ Godot Editor
 
 **Port 9500 is not exposed by this addon.**
 
+Godot AI 4 rejects every HTTP request that does not carry the bearer capability
+it publishes for the active HTTP port, and it rotates that capability on every
+server start. The dock reads the current record, hands the value to
+`tunnel-client` through an environment variable (never argv), attaches it with
+`--mcp.extra-headers` / `--mcp.discovery-extra-headers`, and restarts the tunnel
+when the capability rotates.
+
 ## Requirements
 
-This v0.2.0 release was built for:
+This v0.3.0 release was built for:
 
 - Windows x64
 - Godot 4.7
-- Godot AI 3.2.0
-- Godot AI HTTP MCP endpoint on port 8000
+- Godot AI 4.1
+- The Godot AI HTTP MCP endpoint the dock publishes (default port 8000; custom
+  ports are read from Godot AI's settings)
 
 Automatic `tunnel-client` installation in this release is Windows x64 only.
 
@@ -94,7 +102,8 @@ Click **Run diagnostics** in the dock to inspect:
 - the process managed by the current editor session
 - other running `tunnel-client` process IDs, reported as external
 - the PID and health URL files
-- Godot AI MCP reachability
+- the availability (never the value) of Godot AI's HTTP bearer capability
+- Godot AI MCP reachability, probed with the capability attached
 - tunnel `/healthz` and `/readyz` responses
 - the most recent tunnel log lines
 
@@ -105,6 +114,7 @@ Diagnostics are read-only. The addon does not adopt, stop, or kill external proc
 - Runtime API keys typed into the dock are held in memory and are not written to project files or EditorSettings by this addon.
 - The Tunnel ID is stored as per-project editor metadata.
 - The runtime key is passed to the child `tunnel-client` process using `CONTROL_PLANE_API_KEY`.
+- Godot AI's HTTP bearer capability is read from the server's capability record and passed to the child process through an environment variable. It never appears in argv, project files, EditorSettings, or diagnostic reports.
 - `tunnel-client` health/admin binds to `127.0.0.1`.
 - Godot AI's internal port `9500` stays local.
 - The downloaded Windows archive is verified with the official `SHA256SUMS.txt` before extraction.

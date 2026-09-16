@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.0
+
+- Ported to Godot AI 4.1. Godot AI 4 rejects every HTTP request without the
+  bearer capability it publishes for the active HTTP port, so the dock now reads
+  that record and attaches `Authorization: Bearer …` to every tunneled request.
+- The tunnel starts only when the capability record exists; otherwise the dock
+  names the port it looked for and says to start the Godot AI server first.
+- The tunnel restarts itself when Godot AI rotates the capability (every server
+  start), so a restarted editor no longer leaves a tunnel that returns 401s.
+- Custom Godot AI HTTP ports are honored through Godot AI's own endpoint
+  settings; the addon no longer assumes port 8000.
+- Diagnostics report capability availability (never its value) and probe the MCP
+  endpoint with the capability attached, so "reachable but rejected (HTTP 401)"
+  is distinguishable from "unreachable".
+
 ## 0.2.0
 
 - Added read-only diagnostics in the Godot dock.

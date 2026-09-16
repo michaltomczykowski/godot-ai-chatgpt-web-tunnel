@@ -1,13 +1,13 @@
 {
-  "release": "v0.2.0",
-  "source": "v0.1.0 live-tested addon base with v0.2.0 diagnostics update",
+  "release": "v0.3.0",
+  "source": "v0.2.0 addon with the Godot AI 4.1 HTTP capability port",
   "tested_with": {
     "godot": "4.7",
-    "godot_ai": "3.2.0",
+    "godot_ai": "4.1",
     "platform": "Windows x64"
   },
   "release_asset": {
-    "path": "dist/chatgpt-web-tunnel-addon-v0.2.0.zip",
-    "sha256": "cd4f63be1702ae38d7a1fadb78a3d50d025451f914e55dda769716ac1c09d887"
+    "path": "dist/chatgpt-web-tunnel-addon-v0.3.0.zip",
+    "sha256": "316502af25a1cb23e269def2d597fdb9a028487d18bf78fd67de60c4899be2c2"
   }
 }

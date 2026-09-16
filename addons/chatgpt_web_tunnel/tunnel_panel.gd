@@ -116,7 +116,7 @@ func _build_ui() -> void:
 	add_child(_message)
 
 	var note := Label.new()
-	note.text = "Port 9500 remains local. Only Godot AI's HTTP MCP endpoint is tunneled."
+	note.text = "The internal Godot AI WebSocket stays local. Only the HTTP MCP endpoint is tunneled, authenticated with the bearer capability Godot AI publishes for it."
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.add_theme_color_override("font_color", Color(0.7, 0.7, 0.7))
 	add_child(note)

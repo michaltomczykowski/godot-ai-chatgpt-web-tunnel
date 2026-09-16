@@ -8,6 +8,14 @@ signal diagnostics_state_changed(running: bool)
 signal diagnostics_finished(report: String)
 
 const ClientConfigurator := preload("res://addons/godot_ai/client_configurator.gd")
+const TransportCapability := preload("res://addons/godot_ai/utils/transport_capability.gd")
+const ADDON_VERSION := "0.3.0"
+## Godot AI 4 rejects every HTTP request that does not carry
+## `Authorization: Bearer <capability>`. The capability is handed to the child
+## process through this environment variable so it never appears in argv, the
+## tunnel log, or a diagnostic report. tunnel-client's `--mcp.extra-headers`
+## resolves a header value only when the whole value is an `env:` reference.
+const MCP_AUTH_ENV := "GODOT_AI_TUNNEL_MCP_AUTHORIZATION"
 const RELEASES_API := "https://api.github.com/repos/openai/tunnel-client/releases/latest"
 const RELEASES_PAGE := "https://github.com/openai/tunnel-client/releases/latest"
 const PLATFORM_TUNNELS := "https://platform.openai.com/settings/organization/tunnels"
@@ -29,6 +37,9 @@ var _runtime_key := ""
 var _tunnel_ready := false
 var _installing := false
 var _message := "Not started"
+## The capability the running tunnel was started with. Godot AI rotates it
+## whenever its server starts, so a change means the tunnel must restart.
+var _started_capability := ""
 var _release_request: HTTPRequest
 var _asset_request: HTTPRequest
 var _checksum_request: HTTPRequest
@@ -94,7 +105,7 @@ func run_diagnostics() -> void:
 		"ChatGPT Web Tunnel diagnostics",
 		"Generated: %s" % Time.get_datetime_string_from_system(),
 		"Platform: %s %s" % [OS.get_name(), Engine.get_architecture_name()],
-		"Addon version: 0.2.0",
+		"Addon version: %s" % ADDON_VERSION,
 		"",
 		"Installation",
 		"- Executable: %s" % ProjectSettings.globalize_path(binary_path()),
@@ -110,6 +121,7 @@ func run_diagnostics() -> void:
 		"",
 		"Endpoints",
 		"- Godot AI MCP: %s" % mcp_url(),
+		"- Godot AI HTTP capability: %s" % _capability_summary(),
 		"- Health URL file: %s" % _health_file_summary(),
 	])
 	diagnostics_state_changed.emit(true)
@@ -128,11 +140,24 @@ func _queue_diagnostic_request(request: HTTPRequest, url: String, label: String)
 	if url.is_empty():
 		_diagnostic_results[label] = "not checked (URL unavailable)"
 		return
-	var err := request.request(url)
+	var headers := PackedStringArray()
+	if label == "Godot AI MCP":
+		var authorization := authorization_header_value()
+		if not authorization.is_empty():
+			headers.append("Authorization: " + authorization)
+	var err := request.request(url, headers)
 	if err != OK:
 		_diagnostic_results[label] = "request failed to start (%s)" % error_string(err)
 		return
 	_diagnostic_pending += 1
+
+
+## Availability of the bearer capability, never its value.
+func _capability_summary() -> String:
+	if http_capability().is_empty():
+		return "missing (start the Godot AI server in its dock)"
+	return "available for port %d (bearer attached; value never reported)" % ClientConfigurator.http_port()
+
 
 func _on_diagnostic_response(
 	result: int,
@@ -144,7 +169,10 @@ func _on_diagnostic_response(
 	var summary := "unreachable"
 	if result == HTTPRequest.RESULT_SUCCESS and code > 0:
 		if label == "Godot AI MCP":
-			summary = "reachable (HTTP %d)" % code
+			if code == 401:
+				summary = "reachable, but the HTTP capability was rejected (HTTP 401)"
+			else:
+				summary = "reachable (HTTP %d)" % code
 		elif code >= 200 and code < 300:
 			summary = "OK (HTTP %d)" % code
 		else:
@@ -280,8 +308,44 @@ func _sanitize_text(value: String) -> String:
 			sanitized = regex.sub(sanitized, patterns[pattern], true)
 	return sanitized
 
+
 func mcp_url() -> String:
 	return ClientConfigurator.http_url()
+
+
+## The active Godot AI HTTP capability, read from the capability record the
+## server publishes for the port the Godot AI dock is using. Empty when the
+## server is not running; the record rotates on every server start.
+func http_capability() -> String:
+	var record := TransportCapability.read_for_http_port(ClientConfigurator.http_port())
+	return str(record.get("http", ""))
+
+
+## The complete Authorization header value Godot AI 4 expects, or "" when no
+## server is running.
+func authorization_header_value() -> String:
+	var capability := http_capability()
+	return "" if capability.is_empty() else "Bearer " + capability
+
+
+## The tunnel-client argv. Extracted so the header wiring is testable without
+## starting a process.
+func tunnel_args(tunnel_id: String) -> PackedStringArray:
+	return PackedStringArray([
+		"run",
+		"--control-plane.tunnel-id=" + tunnel_id,
+		"--control-plane.api-key=env:CONTROL_PLANE_API_KEY",
+		"--mcp.server-url=" + mcp_url(),
+		"--mcp.extra-headers=Authorization: env:" + MCP_AUTH_ENV,
+		"--mcp.discovery-extra-headers=Authorization: env:" + MCP_AUTH_ENV,
+		"--mcp.startup-wait-timeout=20s",
+		"--health.listen-addr=127.0.0.1:0",
+		"--health.url-file=" + ProjectSettings.globalize_path(HEALTH_URL_PATH),
+		"--pid.file=" + ProjectSettings.globalize_path(PID_PATH),
+		"--log.file=" + ProjectSettings.globalize_path(LOG_PATH),
+		"--log.level=info",
+	])
+
 
 func binary_path() -> String:
 	return BIN_DIR + ("/tunnel-client.exe" if OS.get_name() == "Windows" else "/tunnel-client")
@@ -451,46 +515,57 @@ func start_tunnel(tunnel_id_override: String = "", runtime_key_override: String 
 	if key.is_empty():
 		_set_message("Runtime API key required for this session, or set CONTROL_PLANE_API_KEY before launching Godot.")
 		return false
+	## Godot AI 4 authenticates every HTTP request with a bearer capability that
+	## rotates on each server start. Without the current record the tunnel could
+	## only ever receive 401s, so refuse to start and say what to do instead.
+	var capability := http_capability()
+	if capability.is_empty():
+		_set_message(
+			"Godot AI capability for port %d not found. Start the Godot AI server in its dock, then try again."
+			% ClientConfigurator.http_port()
+		)
+		return false
 	save_tunnel_id(tunnel_id)
 	_ensure_dirs()
 	if FileAccess.file_exists(HEALTH_URL_PATH):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(HEALTH_URL_PATH))
-	var args := PackedStringArray([
-		"run",
-		"--control-plane.tunnel-id=" + tunnel_id,
-		"--control-plane.api-key=env:CONTROL_PLANE_API_KEY",
-		"--mcp.server-url=" + mcp_url(),
-		"--mcp.startup-wait-timeout=20s",
-		"--health.listen-addr=127.0.0.1:0",
-		"--health.url-file=" + ProjectSettings.globalize_path(HEALTH_URL_PATH),
-		"--pid.file=" + ProjectSettings.globalize_path(PID_PATH),
-		"--log.file=" + ProjectSettings.globalize_path(LOG_PATH),
-		"--log.level=info"
-	])
-	var had_env := OS.has_environment("CONTROL_PLANE_API_KEY")
-	var old_env := OS.get_environment("CONTROL_PLANE_API_KEY") if had_env else ""
+	var args := tunnel_args(tunnel_id)
+	var had_key_env := OS.has_environment("CONTROL_PLANE_API_KEY")
+	var old_key_env := OS.get_environment("CONTROL_PLANE_API_KEY") if had_key_env else ""
+	var had_auth_env := OS.has_environment(MCP_AUTH_ENV)
+	var old_auth_env := OS.get_environment(MCP_AUTH_ENV) if had_auth_env else ""
 	OS.set_environment("CONTROL_PLANE_API_KEY", key)
+	OS.set_environment(MCP_AUTH_ENV, "Bearer " + capability)
 	_pid = OS.create_process(ProjectSettings.globalize_path(binary_path()), args, false)
-	if had_env:
-		OS.set_environment("CONTROL_PLANE_API_KEY", old_env)
+	if had_key_env:
+		OS.set_environment("CONTROL_PLANE_API_KEY", old_key_env)
 	else:
 		OS.unset_environment("CONTROL_PLANE_API_KEY")
+	if had_auth_env:
+		OS.set_environment(MCP_AUTH_ENV, old_auth_env)
+	else:
+		OS.unset_environment(MCP_AUTH_ENV)
 	_tunnel_ready = false
 	if _pid <= 0:
 		_pid = -1
+		_started_capability = ""
 		_set_message("Failed to start tunnel-client.")
 		return false
+	_started_capability = capability
 	_set_message("Tunnel started; waiting for readiness...")
 	state_changed.emit()
 	return true
+
 
 func stop_tunnel() -> void:
 	if is_running():
 		OS.kill(_pid)
 	_pid = -1
 	_tunnel_ready = false
+	_started_capability = ""
 	_set_message("Tunnel stopped.")
 	state_changed.emit()
+
 
 func open_admin_ui() -> void:
 	var base := health_base_url()
@@ -509,14 +584,33 @@ func _poll_health() -> void:
 	if _pid > 0 and not OS.is_process_running(_pid):
 		_pid = -1
 		_tunnel_ready = false
+		_started_capability = ""
 		_set_message("Tunnel process exited. Check tunnel-client.log.")
 		state_changed.emit()
+		return
+	if is_running() and _capability_rotated():
+		## Godot AI rotates its capability on every server start, so a running
+		## tunnel would keep sending a rejected bearer. Restart it with the new
+		## record instead of leaving a tunnel that silently 401s.
+		_set_message("Godot AI server restarted; restarting the tunnel with the new capability...")
+		stop_tunnel()
+		start_tunnel()
 		return
 	if not is_running() or _health_request.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
 		return
 	var base := health_base_url()
 	if not base.is_empty():
 		_health_request.request(base + "/readyz")
+
+
+## True once the published capability differs from the one the running tunnel
+## was started with. A missing record (server stopped) is not a rotation.
+func _capability_rotated() -> bool:
+	if _started_capability.is_empty():
+		return false
+	var current := http_capability()
+	return not current.is_empty() and current != _started_capability
+
 
 func _on_health_response(result: int, code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
 	var ready_now := result == HTTPRequest.RESULT_SUCCESS and code >= 200 and code < 300
