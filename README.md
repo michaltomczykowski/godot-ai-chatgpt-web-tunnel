@@ -75,11 +75,13 @@ Automatic `tunnel-client` installation in this release is Windows x64 only.
 ## Installation
 
 1. Install and enable [Godot AI](https://github.com/hi-godot/godot-ai).
-2. Copy the addon directory into your Godot project:
-
-   ```text
-   addons/chatgpt_web_tunnel/
-   ```
+2. Install this addon either way:
+   - Download the addon archive from the [latest
+     release](https://github.com/michaltomczykowski/godot-ai-chatgpt-web-tunnel/releases/latest)
+     and extract it into your project root; the archive contains
+     `addons/chatgpt_web_tunnel/`.
+   - Or copy the `addons/chatgpt_web_tunnel/` directory from this repository
+     into your Godot project.
 3. Open **Project → Project Settings → Plugins**.
 4. Enable **ChatGPT Web Tunnel for Godot AI**.
 5. Open the **ChatGPT Web** dock.
